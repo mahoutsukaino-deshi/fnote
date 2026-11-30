@@ -12,6 +12,7 @@ test('VSIXに同梱するファイルだけで拡張機能を読み込める', a
   const packaged = await fs.mkdtemp(path.join(os.tmpdir(), 'fnote-package-'));
   try {
     const files = await listFiles({ cwd: root, packageManager: PackageManager.None });
+    assert.equal(require('../package.json').contributes['markdown.markdownItPlugins'], true);
     for (const file of files) {
       const destination = path.join(packaged, file);
       await fs.mkdir(path.dirname(destination), { recursive: true });

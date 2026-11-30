@@ -9,6 +9,7 @@ import type { Attachment, Note, TagNode, TagHierarchy, TagStyles, HeadingMatch, 
 import { headingFavoriteUpdates, isHeadingFavorite, mergeFavoriteIds, relocateFavorite, resolveFavoriteHeading, type HeadingFavorite } from './favorites';
 import { parseNoteLinks, parseDisplayLinks, INCOMPLETE_TIME_TAG } from './core';
 import { linkMark, linkIconUri } from './linkMark';
+import { extendMarkdownPreview, type MarkdownPreviewExtension } from './markdownPreview';
 
 interface NoteStatus {
   archived?: boolean;
@@ -78,8 +79,15 @@ function resolveStoragePath(setting: string, workspaceFolders: readonly vscode.W
   return expanded;
 }
 
-export async function activate(context: vscode.ExtensionContext): Promise<void> {
+export async function activate(context: vscode.ExtensionContext): Promise<MarkdownPreviewExtension> {
   const config = () => vscode.workspace.getConfiguration('fnote');
+  const preview: MarkdownPreviewExtension = {
+    extendMarkdownIt: md => extendMarkdownPreview(md, () => ({
+      tagStyles: config().get<TagStyles>('tagStyles', {}),
+      tagColor: config().get<string>('tagColor', '#00BFFF'),
+      tagBackgroundColor: config().get<string>('tagBackgroundColor', '')
+    }))
+  };
   const configuredDateTagSort = (): DateTagSortMode => {
     const value = config().get<string>('dateTagSort', 'note');
     if (value === 'date') return 'time'; // Compatibility with the former Calendar mode.
@@ -89,11 +97,11 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   const storagePath = resolveStoragePath(setting, vscode.workspace.workspaceFolders);
   if (storagePath === undefined) {
     void vscode.window.showErrorMessage('fnote.storagePath uses ${workspace}, but no workspace folder is open.');
-    return;
+    return preview;
   }
   if (storagePath && !path.isAbsolute(storagePath)) {
     void vscode.window.showErrorMessage('Set fnote.storagePath to an absolute path, a path starting with ~/, or ${workspace}/... . Leave it empty to use the extension storage location.');
-    return;
+    return preview;
   }
   const root = storagePath ? vscode.Uri.file(storagePath) : vscode.Uri.joinPath(context.globalStorageUri, 'notes');
   const uri = (id: string) => vscode.Uri.joinPath(root, ...id.split('/').filter(Boolean));
@@ -1248,6 +1256,9 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     vscode.workspace.onDidCloseTextDocument(schedule),
     vscode.workspace.onDidChangeConfiguration(e => {
       if (e.affectsConfiguration('fnote.dateTagSort')) dateTagSortOverride = undefined;
+      if (['fnote.tagStyles', 'fnote.tagColor', 'fnote.tagBackgroundColor'].some(key => e.affectsConfiguration(key))) {
+        void vscode.commands.executeCommand('markdown.preview.refresh');
+      }
       if (e.affectsConfiguration('fnote') || e.affectsConfiguration('editor.tokenColorCustomizations') || e.affectsConfiguration('workbench.colorTheme')) schedule();
     }),
     vscode.window.onDidChangeVisibleTextEditors(decorate),
@@ -1259,4 +1270,5 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     { dispose() { disposed = true; clearTimeout(timer); decorationTypes.forEach(d => d.dispose()); panel?.dispose(); } });
   await guard(configureNoteTabLabels)();
   await refresh();
+  return preview;
 }

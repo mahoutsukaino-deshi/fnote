@@ -5,6 +5,7 @@
 ## v0.1.16
 
 - Apply tag text and background colors in the standard Markdown preview, using the same default and per-tag settings as the editor, including child tags, dates, and incomplete time tags. Refresh open previews when these settings change. Leave inline code and code blocks uncolored.
+- Always include archived notes in Tags, tag counts, and tag results, even when List's archive visibility checkbox is off. Keep tags found only in archived notes available, and include archived entries in date and time results and work-time totals.
 
 ## v0.1.15
 

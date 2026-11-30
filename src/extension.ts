@@ -402,12 +402,12 @@ export async function activate(context: vscode.ExtensionContext): Promise<Markdo
   let tagDropQueue = Promise.resolve();
   const tagProvider: vscode.TreeDataProvider<TagNode> = {
     onDidChangeTreeData: tagEvents.event,
-    getChildren: n => sortedTags((n?.children || tagTree(notes.filter(note => !note.archived), hierarchy())).values()),
+    getChildren: n => sortedTags((n?.children || tagTree(notes, hierarchy())).values()),
     getTreeItem: n => {
       const mark = tagAppearance(n.tag, config().get<TagStyles>('tagStyles', {}), config().get<string>('defaultTagMark', '$(circle-filled-compact)'), hierarchy()).mark;
       const item = new vscode.TreeItem(`${mark ? `${mark} ` : ''}${n.label}`, n.children.size ? vscode.TreeItemCollapsibleState.Collapsed : vscode.TreeItemCollapsibleState.None);
       item.id = n.tag; item.tooltip = n.tag === INCOMPLETE_TIME_TAG ? n.tag : `@${n.tag}`;
-      item.description = String(notes.filter(note => !note.archived && matchesTag(note, n.tag, hierarchy())).length);
+      item.description = String(notes.filter(note => matchesTag(note, n.tag, hierarchy())).length);
       item.command = { command: 'fnote.filter', title: 'Find by Tag', arguments: [n.tag] };
       return item;
     }
@@ -416,7 +416,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<Markdo
     getChildren: () => [],
     getTreeItem: note => {
       const item = new vscode.TreeItem(note.name);
-      item.description = String(notes.filter(n => !n.archived && matchesTag(n, note.id, hierarchy())).length);
+      item.description = String(notes.filter(n => matchesTag(n, note.id, hierarchy())).length);
       return item;
     }
   }, context.extensionUri, async (id, target, position) => {
@@ -447,7 +447,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<Markdo
         await visit(node.children.values(), node.tag);
       }
     }
-    await visit(tagTree(notes.filter(note => !note.archived), hierarchy()).values(), '');
+    await visit(tagTree(notes, hierarchy()).values(), '');
     return rows;
   }
   context.subscriptions.push(vscode.window.registerWebviewViewProvider('fnote.tags', tags));
@@ -890,7 +890,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<Markdo
     const tag = activeTag ?? '';
     const hits = activeQuery ? searchNotes(notes, activeQuery) : [];
     const hitMap = new Map(hits.map(hit => [hit.note.id, hit]));
-    const tagNotes = notes.filter(note => !note.archived);
+    // Archive visibility belongs to List; tag results always search all notes.
+    const tagNotes = notes;
     const subset = activeQuery
       ? notes.filter(note => hits.some(hit => within(hit.note.id, note.id)))
       : filterTree(tagNotes, tag, hierarchy());

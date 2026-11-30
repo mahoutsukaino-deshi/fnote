@@ -781,7 +781,7 @@ test("拡張機能: 保存・再読込・子ノート移動・循環防止・検
     await run("refresh");
     assert.equal(tagRows.find((row) => row.id === "TODO").description, "2");
     await run("archive", child);
-    assert.equal(tagRows.find((row) => row.id === "TODO").description, "1");
+    assert.equal(tagRows.find((row) => row.id === "TODO").description, "2", 'タグ件数にはアーカイブ済みノートも含める');
     await run("archive", child);
     assert.equal(tagRows.find((row) => row.id === "TODO").description, "2");
     await fs.rm(path.join(temp, ".fnote/別作業"), { recursive: true });
@@ -797,7 +797,7 @@ test("拡張機能: 保存・再読込・子ノート移動・循環防止・検
     await run('removeFavorite', parent);
     assert.equal(JSON.parse(await fs.readFile(path.join(temp, ".fnote/音楽/.status"), "utf8")).archived, true);
     assert.equal(JSON.parse(await fs.readFile(path.join(temp, ".fnote/音楽/曲/.status"), "utf8")).archived, true);
-    assert.equal(tagRows.some((row) => row.id === "TODO"), false);
+    assert.equal(tagRows.find(row => row.id === 'TODO').description, '1', 'アーカイブ済みノートだけのタグも一覧に残す');
     const archivedRows = noteRows;
     const archiveStatus = await fs.readFile(path.join(temp, '.fnote/音楽/.status'), 'utf8');
     await sidebarMessage({ type: 'select', id: parent.id });
@@ -806,15 +806,37 @@ test("拡張機能: 保存・再読込・子ノート移動・循環防止・検
     assert.equal((await readRootStatus()).showArchived, false);
     assert.ok(noteRows.every(row => row.id !== parent.id && !row.id.startsWith(`${parent.id}/`) && row.noteId !== parent.id));
     assert.deepEqual(sidebar.selection, [], '非表示のノートを操作対象に残さない');
+    const archivedTags = tagRows;
+    await tagMessage({ type: 'open', id: 'TODO' });
+    assert.match(html, /<p>1 note<\/p>/);
+    assert.match(html, /data-id="音楽" class="ancestor"/);
+    assert.match(html, /data-id="音楽\/曲" class="match"/);
+    assert.match(html, /codicon-archive/, 'タグ結果にもアーカイブアイコンを表示する');
+    await receiveMessage({ id: child.id });
+    assert.equal(shown.doc.uri.fsPath, path.join(temp, '.fnote/音楽/曲/index.md'), 'タグ結果からアーカイブ済みノートを開ける');
+    assert.deepEqual(sidebar.selection, [], 'タグ結果から開いてもListの非表示設定を維持する');
+    await tagMessage({ type: 'open', id: '2026/09/01' });
+    assert.match(html, /data-id="音楽\/曲" class="match"/);
+    await receiveMessage({ type: 'toggleDateTagSort' });
+    assert.match(html, /class="timeline-row"/);
+    assert.match(html, /data-id="音楽\/曲" class="match"/, '時間順の結果にもアーカイブ済みノートを表示する');
+    await receiveMessage({ type: 'toggleDateTagSort' });
+    configurationChanged({ affectsConfiguration: key => key === 'fnote.dateTagSort' });
+    await tagMessage({ type: 'open', id: 'TODO' });
+    const archivedResults = html;
     assert.equal(await fs.readFile(path.join(temp, '.fnote/音楽/.status'), 'utf8'), archiveStatus, '表示切替でアーカイブ状態を変更しない');
     await run('open', parent.id);
     assert.deepEqual(sidebar.selection, [], 'キーワード検索などから非表示ノートを開いても一覧では選択しない');
     await run('refresh');
     assert.ok(!noteRows.some(row => row.id === parent.id), '再スキャン後も非表示を維持する');
+    assert.deepEqual(tagRows, archivedTags);
+    assert.equal(html, archivedResults, '再スキャン後もアーカイブ済みノートのタグ結果を維持する');
     await run('toggleShowArchived');
     assert.equal(contexts.get('fnote.showArchived'), true);
     assert.equal((await readRootStatus()).showArchived, true);
     assert.deepEqual(noteRows, archivedRows, '表示に戻すとノート・見出し・添付と元の階層を復元する');
+    assert.deepEqual(tagRows, archivedTags, 'Listの表示切替でタグ一覧や件数を変更しない');
+    assert.equal(html, archivedResults, 'Listの表示切替でタグ結果を変更しない');
     await Promise.all([run('toggleShowArchived'), run('toggleShowArchivedChecked')]);
     assert.equal(contexts.get('fnote.showArchived'), true, '連続クリックを順に適用する');
     assert.equal((await readRootStatus()).showArchived, true);
@@ -842,7 +864,7 @@ test("拡張機能: 保存・再読込・子ノート移動・循環防止・検
     await run('removeFavorite', parent);
     await run("archive", child);
     assert.deepEqual(noteRows.find((row) => row.id === "音楽/曲").appearance, { mark: "$(box)", color: "#123456" });
-    assert.equal(tagRows.some((row) => row.id === "TODO"), false);
+    assert.equal(tagRows.some((row) => row.id === "TODO"), true);
     settings.delete("archiveMark");
     settings.delete("archiveColor");
     settings.set("tagStyles", [
@@ -855,7 +877,7 @@ test("拡張機能: 保存・再読込・子ノート移動・循環防止・検
     assert.ok(tagRows.some((row) => row.id === "TODO"));
     await run("archive", child);
     assert.equal(contexts.get("fnote.noteArchived"), false);
-    assert.equal(tagRows.some((row) => row.id === "TODO"), false);
+    assert.equal(tagRows.some((row) => row.id === "TODO"), true);
     await run("archive", child);
     assert.equal(tagRows.some((row) => row.id === "TODO"), true);
     const outlineText =
@@ -1655,6 +1677,15 @@ test("拡張機能: 保存・再読込・子ノート移動・循環防止・検
     }
     assert.match(timelineRows[0], /早い<\/button><span class="work-time">\(2h\)<\/span> \/ .*子見出し<\/button><span class="work-time">\(2h\)<\/span> \/ .*詳細<\/button><span class="work-time">\(2h\)<\/span>/);
     assert.ok(timelineRows[0].includes(`data-offset="${"# 早い\n## 子見出し\n### 詳細\n@2030/10/08 @13:00-14:00\n".length}" class="content"`));
+    await run('archive', provider.getChildren().find(note => note.id === '早い'));
+    await run('toggleShowArchived');
+    assert.ok(!noteRows.some(row => row.id === '早い'));
+    await tagMessage({ type: 'open', id: '2030/10/08' });
+    assert.equal((html.match(/class="timeline-row"/g) || []).length, 3, '時間順ではアーカイブ済みの2行も表示する');
+    assert.match(html, /<p>2 notes<\/p>/);
+    assert.match(html, /早い<\/button><span class="work-time">\(2h\)<\/span>/, 'アーカイブ済みの作業時間も集計する');
+    await run('toggleShowArchived');
+    await run('archive', provider.getChildren().find(note => note.id === '早い'));
     await fs.writeFile(path.join(temp, ".fnote/早い/index.md"), "# 早い\n@2026/09/02 @08:30-09:00");
     await fs.writeFile(path.join(temp, ".fnote/遅い/index.md"), "# 遅い\n@2026/09/25 @18:00-19:00");
     await run("refresh");

@@ -2,6 +2,10 @@
 
 [日本語](CHANGELOG.ja.md)
 
+## v0.1.16
+
+- Apply tag text and background colors in the standard Markdown preview, using the same default and per-tag settings as the editor, including child tags, dates, and incomplete time tags. Refresh open previews when these settings change. Leave inline code and code blocks uncolored.
+
 ## v0.1.15
 
 - Show hover descriptions for icon buttons and clickable icons in List, Tags, favorites, and results. Describe the current action for archive visibility and tree expansion controls.

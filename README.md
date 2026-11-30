@@ -9,6 +9,7 @@ fnote is a VS Code extension for managing notes and work logs in Markdown.
 - Add tags
   Create a tag by adding a word after `@`. For example, writing `@TODO` in a note creates a `TODO` tag.
   Use the tag list to quickly find notes with a particular tag.
+- Show tag text and background colors in the Markdown preview as well as the editor. Changes to tag color settings update open previews automatically.
 - Date and time tags
   Add tags such as `@2026/11/15 @11:00-12:00` to see yearly, monthly, and daily time totals for each note.
 - Add frequently used notes to your favorites.
@@ -36,7 +37,7 @@ Open VS Code Settings and search for `@ext:maoren.fnote` to display fnote's sett
 | `fnote.archiveMark`        | `"$(archive)"`               | Icon for archived notes.                                                                                                                                                     |
 | `fnote.archiveColor`       | `"#808080"`                  | Icon color for archived notes.                                                                                                                                               |
 | `fnote.tagColor`           | `"#00BFFF"`                  | Default tag text color.                                                                                                                                                      |
-| `fnote.tagBackgroundColor` | `""`                         | Default tag background color in the note editor and search results. An empty string means no background color.                                                               |
+| `fnote.tagBackgroundColor` | `""`                         | Default tag background color in the note editor, Markdown preview, and search results. An empty string means no background color.                                                               |
 | `fnote.tagStyles`          | See below                    | Icons, text colors, and background colors for individual tags, and their priority when choosing note icons.                                                                  |
 | `fnote.tagHierarchy`       | `{}`                         | Tag groups. For example: `{ "Status": ["TODO", "Done"] }`. Selecting a parent tag finds notes matching its child tags without changing tag names in the note content.        |
 

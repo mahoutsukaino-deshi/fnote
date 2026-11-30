@@ -3,7 +3,7 @@
   "displayName": "fnote",
   "icon": "media/icon.png",
   "description": "Organize Markdown notes with hierarchies and tags.",
-  "version": "0.1.15",
+  "version": "0.1.16",
   "publisher": "maoren",
   "engines": {
     "vscode": "^1.88.0"
@@ -25,6 +25,7 @@
     "package:marketplace": "node -e \"require('node:fs').mkdirSync('artifacts',{recursive:true})\" && vsce package --no-dependencies --skip-license --githubBranch main --out artifacts/fnote.vsix"
   },
   "contributes": {
+    "markdown.markdownItPlugins": true,
     "viewsContainers": {
       "activitybar": [
         {
@@ -617,7 +618,7 @@
         "fnote.tagBackgroundColor": {
           "type": "string",
           "default": "",
-          "description": "Default tag background color in the editor and search results. An empty string means no background color.",
+          "description": "Default tag background color in the editor, Markdown preview, and search results. An empty string means no background color.",
           "format": "color"
         },
         "fnote.tagHierarchy": {
@@ -646,9 +647,11 @@
     ]
   },
   "devDependencies": {
+    "@types/markdown-it": "14.1.2",
     "@types/node": "20.17.19",
     "@types/vscode": "1.85.0",
     "@vscode/vsce": "^4.1.1",
+    "markdown-it": "14.3.3",
     "typescript": "5.7.3"
   },
   "repository": {

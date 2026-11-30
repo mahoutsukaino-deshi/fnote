@@ -49,6 +49,7 @@ test("拡張機能: 保存・再読込・子ノート移動・循環防止・検
   const closeCalls = [];
   const openedAttachments = [];
   const attachmentSources = [];
+  let previewRefreshes = 0;
   let closeResult = true;
   const settings = new Map([["defaultTagMark", "🏷️"]]);
   const labelSettings = new Map([['patterns', { '**/page.tsx': '${dirname}/page' }], ['enabled', false]]);
@@ -150,6 +151,8 @@ test("拡張機能: 保存・再読込・子ノート移動・循環防止・検
       executeCommand: (name, ...args) =>
         name === "setContext"
           ? contexts.set(...args)
+          : name === 'markdown.preview.refresh'
+            ? previewRefreshes++
           : name === "vscode.open" || name === "revealFileInOS"
             ? openedAttachments.push({ name, uri: args[0] })
           : commands.get(name)(...args),
@@ -329,7 +332,18 @@ test("拡張機能: 保存・再読込・子ノート移動・循環防止・検
   };
   try {
     const { activate } = require("../dist/extension");
-    await activate(context);
+    const extensionApi = await activate(context);
+    assert.equal(typeof extensionApi.extendMarkdownIt, 'function');
+    const markdown = extensionApi.extendMarkdownIt(new (require('markdown-it'))());
+    assert.match(markdown.render('@TODO'), /class="fnote-tag" style="color:#00BFFF"/);
+    for (const key of ['fnote.tagStyles', 'fnote.tagColor', 'fnote.tagBackgroundColor']) {
+      const before = previewRefreshes;
+      configurationChanged({ affectsConfiguration: section => section === key });
+      assert.equal(previewRefreshes, before + 1, `${key}の変更でMarkdownプレビューを更新する`);
+    }
+    const before = previewRefreshes;
+    configurationChanged({ affectsConfiguration: section => section === 'fnote.archiveColor' });
+    assert.equal(previewRefreshes, before, 'タグ色以外の変更ではMarkdownプレビューを更新しない');
     assert.equal(contexts.get('fnote.showArchived'), true, '既定ではアーカイブ済みノートを表示する');
     const noteTabPattern = `${temp}/.fnote/**/index.md`;
     assert.deepEqual(labelSettings.get('patterns'), { '**/page.tsx': '${dirname}/page', [noteTabPattern]: '${dirname}' }, '保存先に限定したタブ名ルールを追加し、既存のルールを保持する');

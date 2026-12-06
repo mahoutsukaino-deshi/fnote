@@ -13,7 +13,8 @@ fnote is a VS Code extension for managing notes and work logs in Markdown.
 - Date and time tags
   Add tags such as `@2026/11/15 @11:00-12:00` to see yearly, monthly, and daily time totals for each note.
 - Add frequently used notes to your favorites.
-- Archive completed notes. You can choose whether archived notes appear in the note list. Tags, tag counts, and tag results always include archived notes, regardless of this setting.
+- Use **Show Markdown Headings** in **Display** to show or hide Markdown headings in both Favorite and List. Headings are shown by default, the choice is saved across restarts, and hidden heading favorites keep their registrations.
+- Archive completed notes. Use **Show Archived Notes** in the **Display** area at the top of Fnote to control archived notes in both Favorite and List. The choice is saved across restarts, and hidden favorites keep their registrations and order. Tags, tag counts, and tag results always include archived notes, regardless of this setting.
 - Customize icons and colors in the note and tag lists. Icons can be text, emoji, or any of the icons listed at the following URL:
   <https://microsoft.github.io/vscode-codicons/dist/codicon.html>
 

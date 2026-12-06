@@ -37,6 +37,9 @@ test("拡張機能: 保存・再読込・子ノート移動・循環防止・検
     favoriteMessage,
     favoriteSnapshot = [],
     favoritePostedMessages = [],
+    displayHtml = '',
+    displayMessage,
+    displayMessages = [],
     rootStatusWrites = 0,
     failHeadingWrite = false,
     documentSaved,
@@ -241,6 +244,14 @@ test("拡張機能: 保存・再読込・子ノート移動・循環防止・検
           treeDataProvider: provider.data,
           webviewProvider: provider,
         });
+        if (id === 'fnote.display') {
+          const webview = {
+            postMessage: async message => { displayMessages.push(message); },
+            onDidReceiveMessage: handler => { displayMessage = handler; return disposable(); },
+          };
+          provider.resolveWebviewView({ webview });
+          displayHtml = webview.html;
+        }
         if (id === 'fnote.favorite') {
           favoriteSnapshot = [];
           provider.resolveWebviewView({ webview: {
@@ -345,6 +356,10 @@ test("拡張機能: 保存・再読込・子ノート移動・循環防止・検
     configurationChanged({ affectsConfiguration: section => section === 'fnote.archiveColor' });
     assert.equal(previewRefreshes, before, 'タグ色以外の変更ではMarkdownプレビューを更新しない');
     assert.equal(contexts.get('fnote.showArchived'), true, '既定ではアーカイブ済みノートを表示する');
+    assert.match(displayHtml, /id="show-archived" type="checkbox" checked/);
+    assert.match(displayHtml, /id="show-headings" type="checkbox" checked/);
+    await displayMessage({ type: 'ready' });
+    assert.deepEqual(displayMessages.slice(-2), [{ type: 'showArchived', value: true }, { type: 'showHeadings', value: true }]);
     const noteTabPattern = `${temp}/.fnote/**/index.md`;
     assert.deepEqual(labelSettings.get('patterns'), { '**/page.tsx': '${dirname}/page', [noteTabPattern]: '${dirname}' }, '保存先に限定したタブ名ルールを追加し、既存のルールを保持する');
     assert.equal(labelSettings.get('enabled'), true);
@@ -791,10 +806,33 @@ test("拡張機能: 保存・再読込・子ノート移動・循環防止・検
     assert.equal(noteRows.find((row) => row.id === "音楽").archived, true);
     assert.deepEqual(noteRows.find((row) => row.id === "音楽").appearance, { mark: "$(archive)", color: "#808080" });
     assert.deepEqual(noteRows.find((row) => row.id === "音楽/曲").appearance, { mark: "$(archive)", color: "#808080" });
+    const archiveTestFile = path.join(temp, '.fnote/音楽/曲/index.md');
+    const archiveTestText = await fs.readFile(archiveTestFile, 'utf8');
+    await fs.appendFile(archiveTestFile, '\n## Archive visibility\n');
+    await run('refresh');
     await run('addFavorite', parent);
     assert.deepEqual(favoriteSnapshot.find(row => row.sourceId === parent.id).appearance, { mark: '$(archive)', color: '#808080' });
     assert.deepEqual(favoriteSnapshot.find(row => row.sourceId === child.id).appearance, { mark: '$(archive)', color: '#808080' });
+    const archivedHeading = noteRows.find(row => row.noteId === child.id);
+    assert.ok(archivedHeading);
+    await sidebarMessage({ type: 'command', command: 'addFavorite', id: archivedHeading.id });
+    const archivedFavoriteRows = favoriteSnapshot;
+    const archivedFavoriteIds = (await readRootStatus()).favorite;
+    await favoriteMessage({ type: 'select', id: favoriteKey(parent.id) });
+    await displayMessage({ type: 'showArchived', value: false });
+    assert.equal(contexts.get('fnote.showArchived'), false);
+    assert.deepEqual(favoriteSnapshot, [], '共通チェックボックスでアーカイブ済みノートと登録済み見出しを非表示にする');
+    assert.ok(!noteRows.some(row => row.id === parent.id), 'Listにも同時に反映する');
+    assert.equal(views.get('fnote.favorite').webviewProvider.selectedFavoriteId, undefined, '非表示のお気に入りの選択を解除する');
+    assert.deepEqual((await readRootStatus()).favorite, archivedFavoriteIds, '非表示でもお気に入り登録を保持する');
+    await run('refresh');
+    assert.deepEqual(favoriteSnapshot, [], '再スキャンしても非表示を維持する');
+    await displayMessage({ type: 'showArchived', value: true });
+    assert.deepEqual(favoriteSnapshot, archivedFavoriteRows, 'チェックを戻すとノート・見出し・並び順を復元する');
+    await run('removeFavorite', { id: archivedHeading.favoriteId });
     await run('removeFavorite', parent);
+    await fs.writeFile(archiveTestFile, archiveTestText);
+    await run('refresh');
     assert.equal(JSON.parse(await fs.readFile(path.join(temp, ".fnote/音楽/.status"), "utf8")).archived, true);
     assert.equal(JSON.parse(await fs.readFile(path.join(temp, ".fnote/音楽/曲/.status"), "utf8")).archived, true);
     assert.equal(tagRows.find(row => row.id === 'TODO').description, '1', 'アーカイブ済みノートだけのタグも一覧に残す');
@@ -803,6 +841,7 @@ test("拡張機能: 保存・再読込・子ノート移動・循環防止・検
     await sidebarMessage({ type: 'select', id: parent.id });
     await run('toggleShowArchivedChecked');
     assert.equal(contexts.get('fnote.showArchived'), false);
+    assert.deepEqual(displayMessages.at(-1), { type: 'showArchived', value: false }, 'コマンド操作も共通チェックボックスに反映する');
     assert.equal((await readRootStatus()).showArchived, false);
     assert.ok(noteRows.every(row => row.id !== parent.id && !row.id.startsWith(`${parent.id}/`) && row.noteId !== parent.id));
     assert.deepEqual(sidebar.selection, [], '非表示のノートを操作対象に残さない');
@@ -854,13 +893,17 @@ test("拡張機能: 保存・再読込・子ノート移動・循環防止・検
     assert.equal(tagRows.find((row) => row.id === "TODO").description, "1");
     await run('addFavorite', parent);
     const favoriteBeforeHiding = favoriteSnapshot;
+    await run('addFavorite', child);
     await run('toggleShowArchived');
     assert.ok(!noteRows.some(row => row.id === parent.id));
     assert.equal(noteRows.find(row => row.id === child.id).parent, '', '非表示の親の下にある未アーカイブの子も表示する');
-    assert.deepEqual(favoriteSnapshot, favoriteBeforeHiding, 'favoriteには一覧の表示切替を適用しない');
+    assert.deepEqual(favoriteRows().map(row => row.id), [child.id], 'Favoriteもアーカイブ済みの親を非表示にし、未アーカイブの登録は残す');
+    assert.ok(favoriteSnapshot.every(row => !row.archived));
     assert.equal(tagRows.find(row => row.id === 'TODO').description, '1');
     await run('toggleShowArchivedChecked');
     assert.equal(noteRows.find(row => row.id === child.id).parent, parent.id);
+    await run('removeFavorite', child);
+    assert.deepEqual(favoriteSnapshot, favoriteBeforeHiding, '再表示後もお気に入りの内容を維持する');
     await run('removeFavorite', parent);
     await run("archive", child);
     assert.deepEqual(noteRows.find((row) => row.id === "音楽/曲").appearance, { mark: "$(box)", color: "#123456" });
@@ -1016,6 +1059,31 @@ test("拡張機能: 保存・再読込・子ノート移動・循環防止・検
     assert.deepEqual(await readFavoriteIds(), headingIds, '全レベルを登録し、同名見出しを区別して重複を防ぐ');
     assert.deepEqual((await readRootStatus()).favorite, [], '旧版が読み書きする.statusには見出しIDを保存しない');
     assert.deepEqual(favoriteSnapshot.filter(row => row.shortcut).map(row => row.label), headingRows.map(row => row.label));
+    await run('addFavorite', parent);
+    const notesWithHeadings = noteRows;
+    const favoritesWithHeadings = favoriteSnapshot;
+    const savedHeadingFavoriteIds = await readFavoriteIds();
+    const tagsWithHeadings = tagRows;
+    await favoriteMessage({ type: 'select', id: favoriteSnapshot.find(row => row.favoriteId === headingIds[0]).id });
+    await displayMessage({ type: 'showHeadings', value: false });
+    assert.equal((await readRootStatus()).showHeadings, false);
+    assert.deepEqual(noteRows, notesWithHeadings.filter(row => !row.noteId), '見出しだけを非表示にし、ノートと添付ファイルを維持する');
+    assert.deepEqual(favoriteSnapshot, favoritesWithHeadings.filter(row => !row.noteId), 'Favoriteでも展開内の見出しと直接登録した見出しを非表示にする');
+    assert.equal(views.get('fnote.favorite').webviewProvider.selectedFavoriteId, undefined, '非表示の見出しのお気に入りを選択に残さない');
+    assert.deepEqual(sidebar.selection, [], '非表示の見出しをListの操作対象に残さない');
+    assert.deepEqual(await readFavoriteIds(), savedHeadingFavoriteIds, '非表示でも見出しのお気に入り登録と順序を保持する');
+    assert.deepEqual(tagRows, tagsWithHeadings, '見出し表示はタグ一覧や件数に影響しない');
+    await run('refresh');
+    assert.ok(noteRows.every(row => !row.noteId));
+    assert.ok(favoriteSnapshot.every(row => !row.noteId));
+    await displayMessage({ type: 'showArchived', value: false });
+    await displayMessage({ type: 'showArchived', value: true });
+    assert.equal((await readRootStatus()).showHeadings, false, 'アーカイブ表示とは独立して設定を保存する');
+    assert.ok(noteRows.every(row => !row.noteId));
+    await displayMessage({ type: 'showHeadings', value: true });
+    assert.deepEqual(noteRows, notesWithHeadings, '再表示すると元の見出し階層を復元する');
+    assert.deepEqual(favoriteSnapshot, favoritesWithHeadings, '再表示すると見出しのお気に入りと順序を復元する');
+    await run('removeFavorite', parent);
     // v0.1.12 in another window keeps only note IDs in the shared .status.
     // Its watcher runs immediately after a favorite is added in the new host.
     const legacyStatus = await readRootStatus();
@@ -1418,11 +1486,13 @@ test("拡張機能: 保存・再読込・子ノート移動・循環防止・検
         settings: { foreground: "#85C1E9" },
       }],
     });
-    await fs.writeFile(path.join(temp, ".fnote/音楽/曲/index.md"), "@TODO https://example.com/@user");
+    await fs.writeFile(path.join(temp, ".fnote/音楽/曲/index.md"), "@TODO a:b key:value https://example.com/@user");
     await run("refresh");
     await run("filter", "TODO");
     assert.match(html, /\.url\{color:#85C1E9\}/);
     assert.match(html, /<span class="url"><i class="codicon codicon-link-external" aria-hidden="true"><\/i> https:\/\/example.com\/@user<\/span>/);
+    assert.match(html, /a:b key:value <span class="url">/);
+    assert.equal((html.match(/class="codicon codicon-link-external"/g) ?? []).length, 1);
     settings.delete("tokenColorCustomizations");
     configurationChanged({ affectsConfiguration: (key) => key === "editor.tokenColorCustomizations" });
     await new Promise((resolve) => setTimeout(resolve, 250));
@@ -1493,7 +1563,7 @@ test("拡張機能: 保存・再読込・子ノート移動・循環防止・検
       { tag: "2026", color: "#FFFFFF", backgroundColor: "" },
     ]);
     settings.set("tagBackgroundColor", "#123456");
-    const editorText = "@TODO @2026/09/12 @OTHER [](https://example.com) <https://example.org> [[TRIP]] [旅行予定](旅行)";
+    const editorText = "@TODO @2026/09/12 @OTHER a:b key:value [](https://example.com) <https://example.org> [[TRIP]] [旅行予定](旅行)";
     api.window.visibleTextEditors = [
       {
         document: {
@@ -1538,6 +1608,7 @@ test("拡張機能: 保存・再読込・子ノート移動・循環防止・検
       editorStyles.length = 0;
       configurationChanged({ affectsConfiguration: key => key === 'fnote' });
       await new Promise(resolve => setTimeout(resolve, 250));
+      await run('refresh'); // Wait for any queued scan before inspecting decorations.
       const attachment = editorStyles.find(style => style.before)?.before;
       if (mark === '') {
         assert.equal(attachment, undefined);
@@ -1938,6 +2009,7 @@ test("拡張機能: 保存・再読込・子ノート移動・循環防止・検
     await fs.writeFile(path.join(archivedRestartFolder, 'attachment.txt'), '添付');
     await fs.appendFile(path.join(storage, '音楽/index.md'), '\n## 再起動の見出し\n本文\n');
     await run('refresh');
+    await run('addFavorite', { id: archivedRestartId });
     let persistedHeading = noteRows.find(row => row.noteId === '音楽' && row.label === '再起動の見出し');
     await sidebarMessage({ type: 'command', command: 'addFavorite', id: persistedHeading.id });
     const persistedFile = path.join(storage, '音楽/index.md');
@@ -1948,11 +2020,13 @@ test("拡張機能: 保存・再読込・子ノート移動・循環防止・検
       sidebarMessage({ type: 'expansionState', allCollapsed: true, hasBranches: true, collapsed: savedNoteExpansion }),
       favoriteMessage({ type: 'expansionState', allCollapsed: true, hasBranches: true, collapsed: savedFavoriteExpansion }),
       run('toggleShowArchived'),
+      displayMessage({ type: 'showHeadings', value: false }),
     ]);
     const statusBeforeRestart = await readRootStatus();
     assert.deepEqual(statusBeforeRestart.collapsedNotes, savedNoteExpansion.slice().sort());
     assert.deepEqual(statusBeforeRestart.collapsedFavorite, savedFavoriteExpansion);
     assert.equal(statusBeforeRestart.showArchived, false);
+    assert.equal(statusBeforeRestart.showHeadings, false);
     // Ignore malformed entries when reading disk state on the next launch.
     await fs.writeFile(rootStatusPath, JSON.stringify({ ...statusBeforeRestart,
       collapsedNotes: [...savedNoteExpansion, 123], collapsedFavorite: [...savedFavoriteExpansion, false] }));
@@ -1964,6 +2038,22 @@ test("拡張機能: 保存・再読込・子ノート移動・循環防止・検
     ];
     await activate(context);
     assert.equal(contexts.get('fnote.showArchived'), false, '保存したアーカイブ表示設定を再起動後も復元する');
+    assert.match(displayHtml, /id="show-archived" type="checkbox">/);
+    assert.match(displayHtml, /id="show-headings" type="checkbox">/);
+    await displayMessage({ type: 'ready' });
+    assert.deepEqual(displayMessages.slice(-2), [{ type: 'showArchived', value: false }, { type: 'showHeadings', value: false }]);
+    assert.equal(favoriteRows().length, 1, '再起動後も見出しのお気に入りを非表示にする');
+    let hiddenRestartPayload, hiddenRestartMessage;
+    views.get('fnote.notes').webviewProvider.resolveWebviewView({ webview: {
+      asWebviewUri: value => value,
+      postMessage: async message => { if (message.type === 'notes') hiddenRestartPayload = message; },
+      onDidReceiveMessage: handler => { hiddenRestartMessage = handler; return disposable(); },
+    } });
+    await hiddenRestartMessage({ type: 'ready' });
+    assert.ok(hiddenRestartPayload.rows.every(row => !row.noteId), '再起動後もListの見出しを非表示にする');
+    await displayMessage({ type: 'showHeadings', value: true });
+    assert.ok(hiddenRestartPayload.rows.some(row => row.noteId === '音楽'), '再起動後も見出しの表示に戻せる');
+    assert.ok(!favoriteSnapshot.some(row => row.sourceId === archivedRestartId || row.noteId === archivedRestartId), '再起動後もFavoriteのアーカイブ済み登録を非表示にする');
     assert.equal(favoriteRows().length, 2, 'ノートと見出しのお気に入りを再起動後も復元する');
     const restoredHeading = favoriteSnapshot.find(row => row.shortcut && row.favoriteId === persistedHeading.favoriteId);
     assert.ok(restoredHeading);
@@ -1984,6 +2074,8 @@ test("拡張機能: 保存・再読込・子ノート移動・循環防止・検
       '再起動後もアーカイブ済みノート・見出し・添付を非表示にする');
     await run('toggleShowArchived');
     assert.equal(contexts.get('fnote.showArchived'), true);
+    assert.ok(favoriteSnapshot.some(row => row.sourceId === archivedRestartId && row.shortcut), '再起動後も非表示だったお気に入り登録を復元する');
+    await run('removeFavorite', { id: archivedRestartId });
     assert.equal(restartedNotePayload.rows.find(row => row.id === archivedRestartId).parent, '音楽');
     assert.ok(restartedNotePayload.rows.some(row => row.noteId === archivedRestartId && row.label === '非表示見出し'));
     assert.ok(restartedNotePayload.rows.some(row => row.id === `${archivedRestartId}/attachment.txt` && row.attachment));

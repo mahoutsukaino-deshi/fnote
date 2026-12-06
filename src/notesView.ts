@@ -1,7 +1,7 @@
 import * as vscode from 'vscode';
 import * as crypto from 'node:crypto';
 import { type Attachment, type Note, type TagMatch } from './core';
-import { favoriteHeadings, favoriteNoteId, resolveFavoriteHeading } from './favorites';
+import { favoriteHeadings, favoriteNoteId, isHeadingFavorite, resolveFavoriteHeading } from './favorites';
 
 interface MarkAppearance { mark: string; color?: string }
 interface OutlineRow { id: string; parent: string; label: string; noteId: string; offset: number; favoriteId: string; appearance?: MarkAppearance; collapsedAppearance?: MarkAppearance; outlineMark?: MarkAppearance }
@@ -23,6 +23,7 @@ export class NotesView implements vscode.WebviewViewProvider, vscode.Disposable 
   private shortcutRows = new Map<string, { id: string; noteId?: string; offset?: number; favoriteId?: string; shortcut: boolean }>();
   private collapsed: string[];
   private showArchived = true;
+  private showHeadings = true;
   constructor(
     public readonly data: vscode.TreeDataProvider<Note>,
     private readonly extensionUri: vscode.Uri,
@@ -70,6 +71,11 @@ export class NotesView implements vscode.WebviewViewProvider, vscode.Disposable 
     this.showArchived = showArchived;
     await this.update(this.current);
   }
+  async setShowHeadings(showHeadings: boolean): Promise<void> {
+    if (!showHeadings && this.outline.some(row => row.id === this.selectedId)) this.selectedId = undefined;
+    this.showHeadings = showHeadings;
+    await this.update(this.current);
+  }
   async reveal(note: Note): Promise<void> {
     const hidden = !this.tagMode && !this.shortcutIds && !this.showArchived && note.archived;
     this.selectedId = hidden ? undefined : note.id;
@@ -93,7 +99,7 @@ export class NotesView implements vscode.WebviewViewProvider, vscode.Disposable 
   }
   async update(notes: Note[]): Promise<void> {
     this.current = notes;
-    if (!this.tagMode && !this.shortcutIds && !this.showArchived) {
+    if (!this.tagMode && !this.showArchived) {
       const byId = new Map(notes.map(note => [note.id, note]));
       notes = notes.filter(note => !note.archived).map(note => {
         // Keep explicitly unarchived children reachable without displaying
@@ -104,16 +110,17 @@ export class NotesView implements vscode.WebviewViewProvider, vscode.Disposable 
       });
       const visibleIds = new Set(notes.flatMap(note => [note.id, ...(note.attachments ?? []).map(item => item.id)]));
       const selectedNoteId = this.outline.find(row => row.id === this.selectedId)?.noteId ?? this.selectedId;
-      if (selectedNoteId && !visibleIds.has(selectedNoteId)) this.selectedId = undefined;
+      if (!this.shortcutIds && selectedNoteId && !visibleIds.has(selectedNoteId)) this.selectedId = undefined;
     }
     await this.updateArchiveContext(this.current.find(note => note.id === this.selectedId));
-    const shortcutIds = this.shortcutIds?.();
+    const shortcutIds = this.shortcutIds?.().filter(root => (this.showHeadings || !isHeadingFavorite(root))
+      && notes.some(note => note.id === favoriteNoteId(root)));
     if (shortcutIds) notes = notes.filter(note => shortcutIds.some(root => {
       const id = favoriteNoteId(root);
       return note.id === id || note.id.startsWith(`${id}/`);
     }));
     const attachments = notes.flatMap(note => note.attachments ?? []);
-    this.outline = this.tagMode ? [] : notes.flatMap(note => {
+    this.outline = this.tagMode || !this.showHeadings ? [] : notes.flatMap(note => {
       const rows: OutlineRow[] = [];
       const headings = favoriteHeadings(note);
       const stack: { level: number; id: string }[] = [];
@@ -179,6 +186,7 @@ export class NotesView implements vscode.WebviewViewProvider, vscode.Disposable 
           return { ...row, id, parent: shortcut ? '' : key(row.parent), sourceId: row.id, shortcut };
         });
       });
+      if (this.selectedId && !this.shortcutRows.has(this.selectedId)) this.selectedId = undefined;
     }
     await this.view.webview.postMessage({ type: 'notes', rows: displayRows, selected: this.selectedId, active: this.activeId,
       ...(this.expansionStore ? { collapsed: this.collapsed } : {}) });

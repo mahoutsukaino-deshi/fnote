@@ -2,6 +2,13 @@
 
 [日本語](CHANGELOG.ja.md)
 
+## v0.1.17 (Unreleased)
+
+- Match Display checkboxes to VS Code's standard size, corner radius, check icon, and theme colors.
+- Add a shared **Show Markdown Headings** checkbox in Display for Favorite and List. Show headings by default, save the choice across restarts, and preserve hidden heading favorites and their order.
+- Move the archived-note visibility checkbox from List to a shared Display area at the top of Fnote, applying it to both Favorite and List. Preserve the saved preference and favorite registrations and order while hidden.
+- Fix plain text containing a colon, such as `a:b` and `key:value`, being displayed as a link in the note editor and tag/search results. Preserve URLs with `://`, `file:`, `mailto:`, `urn:`, and explicit Markdown and wiki links.
+
 ## v0.1.16
 
 - Apply tag text and background colors in the standard Markdown preview, using the same default and per-tag settings as the editor, including child tags, dates, and incomplete time tags. Refresh open previews when these settings change. Leave inline code and code blocks uncolored.

@@ -229,7 +229,8 @@ export function parseTags(text: string): TagMatch[] {
 // Keep full-document offsets and the same code exclusions as tags.
 export function parseUrls(text: string): { start: number; end: number }[] {
   const result: { start: number; end: number }[] = [];
-  for (const match of maskCode(text).matchAll(/(?<![\p{L}\p{N}_])[a-z][a-z0-9+.-]*:[^\s<>"'`、。！？「」『』]+/giu)) {
+  // Bare links need :// or a known scheme without an authority; key:value is ordinary text.
+  for (const match of maskCode(text).matchAll(/(?<![\p{L}\p{N}_])(?:[a-z][a-z0-9+.-]*:\/\/|(?:file|mailto|urn):)[^\s<>"'`、。！？「」『』]+/giu)) {
     let url = match[0].replace(/[.,;:!?]+$/, '');
     while (/[)\]}]$/.test(url)) {
       const close = url.at(-1)!;

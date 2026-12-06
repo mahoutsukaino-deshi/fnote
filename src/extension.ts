@@ -9,6 +9,7 @@ import type { Attachment, Note, TagNode, TagHierarchy, TagStyles, HeadingMatch, 
 import { headingFavoriteUpdates, isHeadingFavorite, mergeFavoriteIds, relocateFavorite, resolveFavoriteHeading, type HeadingFavorite } from './favorites';
 import { parseNoteLinks, parseDisplayLinks, INCOMPLETE_TIME_TAG } from './core';
 import { linkMark, linkIconUri } from './linkMark';
+import { DisplayView } from './displayView';
 import { extendMarkdownPreview, type MarkdownPreviewExtension } from './markdownPreview';
 
 interface NoteStatus {
@@ -18,6 +19,7 @@ interface NoteStatus {
   collapsedNotes?: string[];
   collapsedFavorite?: string[];
   showArchived?: boolean;
+  showHeadings?: boolean;
 }
 
 type DateTagSortMode = 'note' | 'time';
@@ -260,6 +262,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<Markdo
       return {
         ...(typeof value.archived === 'boolean' ? { archived: value.archived } : {}),
         ...(typeof value.showArchived === 'boolean' ? { showArchived: value.showArchived } : {}),
+        ...(typeof value.showHeadings === 'boolean' ? { showHeadings: value.showHeadings } : {}),
         ...(Array.isArray(value.order) ? { order: value.order.filter((item): item is string => typeof item === 'string') } : {}),
         ...(Array.isArray(value.favorite) ? { favorite: value.favorite.filter((item): item is string => typeof item === 'string') } : {}),
         ...(Array.isArray(value.collapsedNotes) ? { collapsedNotes: value.collapsedNotes.filter((item): item is string => typeof item === 'string') } : {}),
@@ -283,6 +286,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<Markdo
   };
   const rootStatus = await readStatus('');
   let showArchived = rootStatus.showArchived ?? true;
+  let showHeadings = rootStatus.showHeadings ?? true;
   const savedFavorites = rootStatus.favorite;
   if (savedFavorites !== undefined) favoriteIds = [...new Set(savedFavorites)];
   else if (Array.isArray(legacyFavoriteIds)) {
@@ -350,6 +354,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<Markdo
   });
   context.subscriptions.push(vscode.window.registerWebviewViewProvider('fnote.notes', tree));
   await tree.setShowArchived(showArchived);
+  await tree.setShowHeadings(showHeadings);
   await vscode.commands.executeCommand('setContext', 'fnote.showArchived', showArchived);
   const favorite = new NotesView(provider, context.extensionUri,
     (id, target) => reorderFavorite(id, target, 'before'), false, undefined,
@@ -358,6 +363,11 @@ export async function activate(context: vscode.ExtensionContext): Promise<Markdo
       save: collapsedFavorite => writeStatus('', { collapsedFavorite }),
     });
   context.subscriptions.push(vscode.window.registerWebviewViewProvider('fnote.favorite', favorite));
+  await favorite.setShowArchived(showArchived);
+  await favorite.setShowHeadings(showHeadings);
+  const display = new DisplayView({ showArchived, showHeadings }, (setting, value) =>
+    queueNoteOperation(() => setting === 'showArchived' ? setShowArchived(value) : setShowHeadings(value)));
+  context.subscriptions.push(display, vscode.window.registerWebviewViewProvider('fnote.display', display));
   function changeFavorites(change: (ids: string[]) => string[]): Promise<void> {
     const operation = favoriteQueue.catch(() => {}).then(async () => {
       const headings = await readHeadingFavorites();
@@ -1164,13 +1174,18 @@ export async function activate(context: vscode.ExtensionContext): Promise<Markdo
   command('collapseNotes', () => tree.collapseAll());
   command('collapseTags', () => tags.collapseAll());
   command('collapseFavorite', () => favorite.collapseAll());
-  const toggleShowArchived = () => queueNoteOperation(async () => {
-    const next = !showArchived;
-    await writeStatus('', { showArchived: next });
-    showArchived = next;
-    await tree.setShowArchived(showArchived);
+  async function setShowArchived(value: boolean): Promise<void> {
+    if (value !== showArchived) await writeStatus('', { showArchived: value });
+    showArchived = value;
+    await Promise.all([tree.setShowArchived(value), favorite.setShowArchived(value), display.setOption('showArchived', value)]);
     await vscode.commands.executeCommand('setContext', 'fnote.showArchived', showArchived);
-  });
+  }
+  async function setShowHeadings(value: boolean): Promise<void> {
+    if (value !== showHeadings) await writeStatus('', { showHeadings: value });
+    showHeadings = value;
+    await Promise.all([tree.setShowHeadings(value), favorite.setShowHeadings(value), display.setOption('showHeadings', value)]);
+  }
+  const toggleShowArchived = () => queueNoteOperation(() => setShowArchived(!showArchived));
   command('toggleShowArchived', toggleShowArchived);
   command('toggleShowArchivedChecked', toggleShowArchived);
   command('toggleDateTagSort', () => {

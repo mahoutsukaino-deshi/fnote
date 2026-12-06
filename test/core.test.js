@@ -551,6 +551,19 @@ test("file・mailto・独自スキームのURIを検出する", () => {
   );
 });
 
+test("コロンを含む通常の文字列を自動リンクにしない", () => {
+  const { parseUrls, parseDisplayLinks } = require('../dist/core');
+  const text = 'a:b key:value TODO:task prefix:a:b 10:30 C:/notes/a.md C:\\notes\\a.md';
+  assert.deepEqual(parseUrls(text), []);
+  assert.deepEqual(parseDisplayLinks(text), []);
+  const mixed = 'a:b https://example.com key:value MY-APP+TEST://host/path mailto:user@example.com';
+  const expected = ['https://example.com', 'MY-APP+TEST://host/path', 'mailto:user@example.com'];
+  assert.deepEqual(parseUrls(mixed).map(({ start, end }) => mixed.slice(start, end)), expected);
+  assert.deepEqual(parseDisplayLinks(mixed).map(link => link.target), expected);
+  // Explicit link syntax still supports arbitrary URI schemes.
+  assert.deepEqual(parseDisplayLinks('[名前](a:b) <custom:value>').map(link => link.target), ['a:b', 'custom:value']);
+});
+
 test("年・月で配下の日付の時間を合計する", () => {
   const text =
     "@2026/09/13 @24h\n@2026/09/14 @2h @30m\n@2026/10/01 @1h\n@2025/09/13 @8h\n@2026/09 @5h\n@2026/09/13 @2026/09/14 @10h";

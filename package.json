@@ -3,7 +3,7 @@
   "displayName": "fnote",
   "icon": "media/icon.png",
   "description": "Organize Markdown notes with hierarchies and tags.",
-  "version": "0.1.16",
+  "version": "0.1.17",
   "publisher": "maoren",
   "engines": {
     "vscode": "^1.88.0"
@@ -37,6 +37,12 @@
     },
     "views": {
       "fnote": [
+        {
+          "id": "fnote.display",
+          "name": "Display",
+          "type": "webview",
+          "initialSize": 1
+        },
         {
           "id": "fnote.notes",
           "name": "List",
@@ -281,16 +287,6 @@
     ],
     "menus": {
       "view/title": [
-        {
-          "command": "fnote.toggleShowArchived",
-          "when": "view == fnote.notes && !fnote.showArchived",
-          "group": "navigation@-1"
-        },
-        {
-          "command": "fnote.toggleShowArchivedChecked",
-          "when": "view == fnote.notes && fnote.showArchived",
-          "group": "navigation@-1"
-        },
         {
           "command": "fnote.add",
           "when": "view == fnote.notes",

@@ -52,8 +52,8 @@
         },
         {
           "id": "fnote.favorite",
-          "name": "favorite",
-          "contextualTitle": "favorite",
+          "name": "Favorite",
+          "contextualTitle": "Favorite",
           "icon": "$(star-full)",
           "type": "webview"
         },

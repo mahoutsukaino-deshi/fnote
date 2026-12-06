@@ -2,7 +2,7 @@
 
 [日本語](CHANGELOG.ja.md)
 
-## v0.1.17 (Unreleased)
+## v0.1.17
 
 - Show a dot beside the Display title while any tag or untagged visibility option is off, and remove it when all tags are shown. Archive and heading visibility do not affect this indicator.
 - Remove the `@` prefix from Display tag names and match their indentation, ordering, colors, and icons to the tag list.

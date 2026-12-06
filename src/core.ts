@@ -229,7 +229,8 @@ export function parseTags(text: string): TagMatch[] {
 // Keep full-document offsets and the same code exclusions as tags.
 export function parseUrls(text: string): { start: number; end: number }[] {
   const result: { start: number; end: number }[] = [];
-  for (const match of maskCode(text).matchAll(/(?<![\p{L}\p{N}_])[a-z][a-z0-9+.-]*:[^\s<>"'`、。！？「」『』]+/giu)) {
+  // Bare links need :// or a known scheme without an authority; key:value is ordinary text.
+  for (const match of maskCode(text).matchAll(/(?<![\p{L}\p{N}_])(?:[a-z][a-z0-9+.-]*:\/\/|(?:file|mailto|urn):)[^\s<>"'`、。！？「」『』]+/giu)) {
     let url = match[0].replace(/[.,;:!?]+$/, '');
     while (/[)\]}]$/.test(url)) {
       const close = url.at(-1)!;
@@ -355,10 +356,10 @@ export function noteMark(tags: readonly TagMatch[], styles: TagStyles, untaggedM
   return noteAppearance(tags, styles, untaggedMark, defaultTagMark, hierarchy).mark;
 }
 
-export function noteAppearance(tags: readonly TagMatch[], styles: TagStyles, untaggedMark: string, defaultTagMark = '$(circle-filled-compact)', hierarchy: TagHierarchy = {}): { mark: string; color?: string } {
+// Share icon eligibility with the Display filter, including inherited exclusions.
+export function noteMarkTags(tags: readonly TagMatch[], styles: TagStyles, hierarchy: TagHierarchy = {}): TagMatch[] {
   const regularTags = tags.filter(tag => !isDateTag(tag.tag) && !isTimeTag(tag.tag));
-  const entries = styleEntries(styles);
-  const definitions = new Map([...entries].reverse());
+  const definitions = new Map(styleEntries(styles).reverse());
   const parents = hierarchyParents(hierarchy);
   const excluded = (tag: string): boolean => {
     for (let key = tag; key; key = parents.get(key) ?? naturalTagParent(key)) {
@@ -367,8 +368,37 @@ export function noteAppearance(tags: readonly TagMatch[], styles: TagStyles, unt
     }
     return false;
   };
-  const eligible = regularTags.filter(tag => !excluded(tag.tag));
+  return regularTags.filter(tag => !excluded(tag.tag));
+}
+
+export function displayTagChoices(notes: readonly TaggedNote[], styles: TagStyles, hierarchy: TagHierarchy = {}): string[] {
+  return [...new Set(noteMarkTags(notes.flatMap(note => note.tags), styles, hierarchy).map(tag => tag.tag))]
+    .sort((a, b) => a.localeCompare(b, 'ja', { numeric: true }));
+}
+
+export function filterNotesByDisplayTags<T extends TaggedNote>(notes: readonly T[], selected: readonly string[] | undefined, showUntagged: boolean, styles: TagStyles, hierarchy: TagHierarchy = {}): T[] {
+  if (selected === undefined && showUntagged) return [...notes];
+  const selectedTags = selected === undefined ? undefined : new Set(selected);
+  const keep = new Set<string>();
+  for (const note of notes) {
+    const tags = noteMarkTags(note.tags, styles, hierarchy);
+    if (!(tags.length ? tags.some(tag => !selectedTags || selectedTags.has(tag.tag)) : showUntagged)) continue;
+    // Keep the path to matching descendants without adding unrelated siblings.
+    let id = note.id;
+    while (id && !keep.has(id)) {
+      keep.add(id);
+      id = id.includes('/') ? id.slice(0, id.lastIndexOf('/')) : '';
+    }
+  }
+  return notes.filter(note => keep.has(note.id));
+}
+
+export function noteAppearance(tags: readonly TagMatch[], styles: TagStyles, untaggedMark: string, defaultTagMark = '$(circle-filled-compact)', hierarchy: TagHierarchy = {}): { mark: string; color?: string } {
+  const eligible = noteMarkTags(tags, styles, hierarchy);
   if (eligible.length === 0) return { mark: untaggedMark };
+  const entries = styleEntries(styles);
+  const definitions = new Map([...entries].reverse());
+  const parents = hierarchyParents(hierarchy);
   // Priority belongs to the nearest style definition, even when its icon is
   // inherited or uses defaultTagMark. Resolve the appearance after selection.
   const applicable = new Map<string, string>();

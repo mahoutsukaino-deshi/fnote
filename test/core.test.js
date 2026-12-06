@@ -551,6 +551,19 @@ test("file・mailto・独自スキームのURIを検出する", () => {
   );
 });
 
+test("コロンを含む通常の文字列を自動リンクにしない", () => {
+  const { parseUrls, parseDisplayLinks } = require('../dist/core');
+  const text = 'a:b key:value TODO:task prefix:a:b 10:30 C:/notes/a.md C:\\notes\\a.md';
+  assert.deepEqual(parseUrls(text), []);
+  assert.deepEqual(parseDisplayLinks(text), []);
+  const mixed = 'a:b https://example.com key:value MY-APP+TEST://host/path mailto:user@example.com';
+  const expected = ['https://example.com', 'MY-APP+TEST://host/path', 'mailto:user@example.com'];
+  assert.deepEqual(parseUrls(mixed).map(({ start, end }) => mixed.slice(start, end)), expected);
+  assert.deepEqual(parseDisplayLinks(mixed).map(link => link.target), expected);
+  // Explicit link syntax still supports arbitrary URI schemes.
+  assert.deepEqual(parseDisplayLinks('[名前](a:b) <custom:value>').map(link => link.target), ['a:b', 'custom:value']);
+});
+
 test("年・月で配下の日付の時間を合計する", () => {
   const text =
     "@2026/09/13 @24h\n@2026/09/14 @2h @30m\n@2026/10/01 @1h\n@2025/09/13 @8h\n@2026/09 @5h\n@2026/09/13 @2026/09/14 @10h";
@@ -673,6 +686,35 @@ test("印の除外は最寄りの定義と重複定義の先頭に従う", () =>
   assert.equal(noteMark(parseTags("@参考 @参考/資料"), styles, "🗒️"), "🗒️");
   assert.equal(noteMark(parseTags("@参考/重要 @TODO"), styles, ""), "⭐");
   assert.equal(noteMark(parseTags("@参考/通常 @TODO"), styles, ""), "🔴");
+});
+
+test('Displayタグの候補はアイコン対象のタグだけにし、除外の継承と子の上書きを反映する', () => {
+  const { displayTagChoices } = require('../dist/core');
+  const notes = [{ id: 'n', tags: parseTags('@TODO @TODO @参考/資料 @例外 @10m @10: @2026/12/06 @未設定') }];
+  const hierarchy = { 分類: ['参考', '例外'] };
+  for (const styles of [
+    [{ tag: '分類', excludeFromNoteMark: true }, { tag: '例外', excludeFromNoteMark: false }],
+    { 分類: { excludeFromNoteMark: true }, 例外: { excludeFromNoteMark: false } },
+  ]) {
+    assert.deepEqual(new Set(displayTagChoices(notes, styles, hierarchy)), new Set(['TODO', '例外', '未設定']));
+  }
+});
+
+test('DisplayタグはORでノートを絞り込み、タグなし・全解除・祖先と並び順を扱う', () => {
+  const { filterNotesByDisplayTags } = require('../dist/core');
+  const notes = [
+    ['parent', '@OTHER'], ['parent/todo', '@TODO @参考'], ['parent/done', '@DONE'],
+    ['mixed', '@TODO @DONE'], ['untagged', ''], ['excluded', '@参考 @2026/12/06 @30m'],
+  ].map(([id, text]) => ({ id, tags: parseTags(text) }));
+  const styles = { 参考: { excludeFromNoteMark: true } };
+  const filter = (selected, untagged = false) => filterNotesByDisplayTags(notes, selected, untagged, styles).map(note => note.id);
+  assert.deepEqual(filter(['TODO']), ['parent', 'parent/todo', 'mixed']);
+  assert.deepEqual(filter(['DONE']), ['parent', 'parent/done', 'mixed']);
+  assert.deepEqual(filter([]), []);
+  assert.deepEqual(filter([], true), ['untagged', 'excluded']);
+  assert.deepEqual(filter(['参考']), [], '対象外のタグは保存済みの選択に残っていても一致させない');
+  assert.deepEqual(filter(undefined, true), notes.map(note => note.id));
+  assert.deepEqual(filter(undefined), ['parent', 'parent/todo', 'parent/done', 'mixed']);
 });
 
 test("除外属性は設定したタグ階層を継承し、子の色・印だけの定義では解除しない", () => {

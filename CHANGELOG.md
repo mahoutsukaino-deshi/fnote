@@ -4,6 +4,9 @@
 
 ## v0.1.17 (Unreleased)
 
+- Show a dot beside the Display title while any tag or untagged visibility option is off, and remove it when all tags are shown. Archive and heading visibility do not affect this indicator.
+- Remove the `@` prefix from Display tag names and match their indentation, ordering, colors, and icons to the tag list.
+- Add tag visibility filters, Untagged, and Select All / Clear All to Display. Filter Favorite and List by any selected tag while retaining ancestor paths, omit tags ineligible for note icons, and save selections across restarts.
 - Match Display checkboxes to VS Code's standard size, corner radius, check icon, and theme colors.
 - Add a shared **Show Markdown Headings** checkbox in Display for Favorite and List. Show headings by default, save the choice across restarts, and preserve hidden heading favorites and their order.
 - Move the archived-note visibility checkbox from List to a shared Display area at the top of Fnote, applying it to both Favorite and List. Preserve the saved preference and favorite registrations and order while hidden.

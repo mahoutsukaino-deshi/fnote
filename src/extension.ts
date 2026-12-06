@@ -4,12 +4,12 @@ import type { DropPosition, NoteEdit } from './notesView';
 import * as path from 'node:path';
 import * as os from 'node:os';
 import * as crypto from 'node:crypto';
-import { markdownLinkColor, noteAppearance, tagAppearance, parseHeadings, parseTags, formatWorkMinutes, minutesForDate, timeTagStartMinutes, planNoteDrop, renderTagText, searchNotes, styleFor, tagTree, matchesTag, within, filterTree, matchingHeadings, matchingLines, validateName, escapeHtml as h } from './core';
+import { displayTagChoices, filterNotesByDisplayTags, markdownLinkColor, noteAppearance, tagAppearance, parseHeadings, parseTags, formatWorkMinutes, minutesForDate, timeTagStartMinutes, planNoteDrop, renderTagText, searchNotes, styleFor, tagTree, matchesTag, within, filterTree, matchingHeadings, matchingLines, validateName, escapeHtml as h } from './core';
 import type { Attachment, Note, TagNode, TagHierarchy, TagStyles, HeadingMatch, ContentMatch, TagMatch } from './core';
 import { headingFavoriteUpdates, isHeadingFavorite, mergeFavoriteIds, relocateFavorite, resolveFavoriteHeading, type HeadingFavorite } from './favorites';
 import { parseNoteLinks, parseDisplayLinks, INCOMPLETE_TIME_TAG } from './core';
 import { linkMark, linkIconUri } from './linkMark';
-import { DisplayView } from './displayView';
+import { DisplayView, type DisplayTagChange, type DisplayTagAppearance } from './displayView';
 import { extendMarkdownPreview, type MarkdownPreviewExtension } from './markdownPreview';
 
 interface NoteStatus {
@@ -20,6 +20,8 @@ interface NoteStatus {
   collapsedFavorite?: string[];
   showArchived?: boolean;
   showHeadings?: boolean;
+  displayTags?: string[];
+  showUntagged?: boolean;
 }
 
 type DateTagSortMode = 'note' | 'time';
@@ -263,6 +265,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<Markdo
         ...(typeof value.archived === 'boolean' ? { archived: value.archived } : {}),
         ...(typeof value.showArchived === 'boolean' ? { showArchived: value.showArchived } : {}),
         ...(typeof value.showHeadings === 'boolean' ? { showHeadings: value.showHeadings } : {}),
+        ...(Array.isArray(value.displayTags) ? { displayTags: value.displayTags.filter((item): item is string => typeof item === 'string') } : {}),
+        ...(typeof value.showUntagged === 'boolean' ? { showUntagged: value.showUntagged } : {}),
         ...(Array.isArray(value.order) ? { order: value.order.filter((item): item is string => typeof item === 'string') } : {}),
         ...(Array.isArray(value.favorite) ? { favorite: value.favorite.filter((item): item is string => typeof item === 'string') } : {}),
         ...(Array.isArray(value.collapsedNotes) ? { collapsedNotes: value.collapsedNotes.filter((item): item is string => typeof item === 'string') } : {}),
@@ -287,6 +291,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<Markdo
   const rootStatus = await readStatus('');
   let showArchived = rootStatus.showArchived ?? true;
   let showHeadings = rootStatus.showHeadings ?? true;
+  let selectedDisplayTags = rootStatus.displayTags === undefined ? undefined : [...new Set(rootStatus.displayTags)];
+  let showUntagged = rootStatus.showUntagged ?? true;
   const savedFavorites = rootStatus.favorite;
   if (savedFavorites !== undefined) favoriteIds = [...new Set(savedFavorites)];
   else if (Array.isArray(legacyFavoriteIds)) {
@@ -366,8 +372,53 @@ export async function activate(context: vscode.ExtensionContext): Promise<Markdo
   await favorite.setShowArchived(showArchived);
   await favorite.setShowHeadings(showHeadings);
   const display = new DisplayView({ showArchived, showHeadings }, (setting, value) =>
-    queueNoteOperation(() => setting === 'showArchived' ? setShowArchived(value) : setShowHeadings(value)));
+    queueNoteOperation(() => setting === 'showArchived' ? setShowArchived(value) : setShowHeadings(value)),
+    change => queueNoteOperation(() => changeDisplayTags(change)));
   context.subscriptions.push(display, vscode.window.registerWebviewViewProvider('fnote.display', display));
+  const availableDisplayTags = () => displayTagChoices(notes, config().get<TagStyles>('tagStyles', {}), config().get<TagHierarchy>('tagHierarchy', {}));
+  const displayFilter = (items: Note[]) => filterNotesByDisplayTags(items, selectedDisplayTags, showUntagged,
+    config().get<TagStyles>('tagStyles', {}), config().get<TagHierarchy>('tagHierarchy', {}));
+  await tree.setTagFilter(displayFilter);
+  await favorite.setTagFilter(displayFilter);
+  async function updateDisplayTags(): Promise<void> {
+    const eligible = new Set(availableDisplayTags());
+    const ordered: string[] = [];
+    const appearances = new Map<string, DisplayTagAppearance>();
+    const styles = config().get<TagStyles>('tagStyles', {});
+    const tagHierarchy = config().get<TagHierarchy>('tagHierarchy', {});
+    const visit = (nodes: Iterable<TagNode>, depth: number): void => {
+      for (const node of sortedTags(nodes)) {
+        if (eligible.has(node.tag)) {
+          ordered.push(node.tag);
+          appearances.set(node.tag, { depth, ...tagAppearance(node.tag, styles,
+            config().get<string>('defaultTagMark', '$(circle-filled-compact)'), tagHierarchy) });
+        }
+        visit(node.children.values(), depth + 1);
+      }
+    };
+    visit(tagTree(notes, tagHierarchy).values(), 0);
+    await display.setTags(ordered, selectedDisplayTags, showUntagged, appearances);
+  }
+  async function changeDisplayTags(change: DisplayTagChange): Promise<void> {
+    const available = availableDisplayTags();
+    let selected = selectedDisplayTags;
+    let untagged = showUntagged;
+    if (change.type === 'displayAllTags') {
+      selected = change.value ? undefined : [];
+      untagged = change.value;
+    } else if (change.type === 'displayUntagged') untagged = change.value;
+    else {
+      if (!available.includes(change.tag)) return;
+      const next = new Set(selected ?? available);
+      if (change.value) next.add(change.tag);
+      else next.delete(change.tag);
+      selected = [...next];
+    }
+    await writeStatus('', { displayTags: selected, showUntagged: untagged });
+    selectedDisplayTags = selected;
+    showUntagged = untagged;
+    await Promise.all([tree.update(notes), favorite.update(notes), updateDisplayTags()]);
+  }
   function changeFavorites(change: (ids: string[]) => string[]): Promise<void> {
     const operation = favoriteQueue.catch(() => {}).then(async () => {
       const headings = await readHeadingFavorites();
@@ -444,6 +495,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<Markdo
       await context.globalState.update(`tagOrder:${root.toString()}`, next);
       tagOrder = next;
       await tags.update(await tagRows());
+      await updateDisplayTags();
     });
     tagDropQueue = operation;
     await operation;
@@ -559,6 +611,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<Markdo
       notes = previousNotes;
       throw error;
     }
+    await updateDisplayTags();
     events.fire(); tagEvents.fire(); await tree.update(notes); await tags.update(await tagRows()); decorate(); renderResults();
   }
   let refreshQueue = Promise.resolve();

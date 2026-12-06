@@ -38,10 +38,12 @@ test("拡張機能: 保存・再読込・子ノート移動・循環防止・検
     favoriteSnapshot = [],
     favoritePostedMessages = [],
     displayHtml = '',
+    displayView,
     displayMessage,
     displayMessages = [],
     rootStatusWrites = 0,
     failHeadingWrite = false,
+    failDisplayWrite = false,
     documentSaved,
     selectionChanged,
     shown,
@@ -186,6 +188,10 @@ test("拡張機能: 保存・再読込・子ノート移動・循環防止・検
           ).map((e) => [e.name, e.isDirectory() ? 2 : 1]),
         readFile: (u) => fs.readFile(u.fsPath).catch(fileError),
         writeFile: (u, data) => {
+          if (failDisplayWrite && u.fsPath === path.join(temp, '.fnote/.status')) {
+            failDisplayWrite = false;
+            throw new Error('Display settings write failed');
+          }
           if (failHeadingWrite && u.fsPath === path.join(temp, '.fnote/.favorite-headings')) {
             failHeadingWrite = false;
             throw new Error('Heading favorites write failed');
@@ -249,7 +255,8 @@ test("拡張機能: 保存・再読込・子ノート移動・循環防止・検
             postMessage: async message => { displayMessages.push(message); },
             onDidReceiveMessage: handler => { displayMessage = handler; return disposable(); },
           };
-          provider.resolveWebviewView({ webview });
+          displayView = { webview, onDidDispose: disposable };
+          provider.resolveWebviewView(displayView);
           displayHtml = webview.html;
         }
         if (id === 'fnote.favorite') {
@@ -356,10 +363,11 @@ test("拡張機能: 保存・再読込・子ノート移動・循環防止・検
     configurationChanged({ affectsConfiguration: section => section === 'fnote.archiveColor' });
     assert.equal(previewRefreshes, before, 'タグ色以外の変更ではMarkdownプレビューを更新しない');
     assert.equal(contexts.get('fnote.showArchived'), true, '既定ではアーカイブ済みノートを表示する');
+    assert.equal(displayView.description, undefined, '全表示ではDisplayの丸印を付けない');
     assert.match(displayHtml, /id="show-archived" type="checkbox" checked/);
     assert.match(displayHtml, /id="show-headings" type="checkbox" checked/);
     await displayMessage({ type: 'ready' });
-    assert.deepEqual(displayMessages.slice(-2), [{ type: 'showArchived', value: true }, { type: 'showHeadings', value: true }]);
+    assert.deepEqual(displayMessages.filter(message => message.type !== 'displayTags').slice(-2), [{ type: 'showArchived', value: true }, { type: 'showHeadings', value: true }]);
     const noteTabPattern = `${temp}/.fnote/**/index.md`;
     assert.deepEqual(labelSettings.get('patterns'), { '**/page.tsx': '${dirname}/page', [noteTabPattern]: '${dirname}' }, '保存先に限定したタブ名ルールを追加し、既存のルールを保持する');
     assert.equal(labelSettings.get('enabled'), true);
@@ -652,6 +660,10 @@ test("拡張機能: 保存・再読込・子ノート移動・循環防止・検
     await run("refresh");
     assert.equal(tagRows.find((row) => row.id === "TODO").parent, "状態");
     assert.equal(tagRows.find((row) => row.id === "状態").description, "1");
+    const todoDisplayTag = displayMessages.findLast(message => message.type === 'displayTags').tags.find(item => item.tag === 'TODO');
+    assert.equal(todoDisplayTag.depth, 1, 'Displayのインデントに設定したタグ階層を反映する');
+    assert.equal(todoDisplayTag.color, tagRows.find(row => row.id === 'TODO').appearance.color, 'Displayのタグ色をTagsと共通にする');
+    assert.equal(todoDisplayTag.mark, tagRows.find(row => row.id === 'TODO').appearance.mark, 'DisplayのタグアイコンをTagsと共通にする');
     await run("filter", "状態");
     assert.match(html, /<p>1 note<\/p>/);
     assert.match(html, /@TODO/);
@@ -1084,6 +1096,112 @@ test("拡張機能: 保存・再読込・子ノート移動・循環防止・検
     assert.deepEqual(noteRows, notesWithHeadings, '再表示すると元の見出し階層を復元する');
     assert.deepEqual(favoriteSnapshot, favoritesWithHeadings, '再表示すると見出しのお気に入りと順序を復元する');
     await run('removeFavorite', parent);
+    // Display tag filtering changes only the two note views and preserves registrations.
+    const displayStylesBefore = settings.get('tagStyles');
+    const displayStyles = Array.isArray(displayStylesBefore) ? displayStylesBefore
+      : Object.entries(displayStylesBefore ?? {}).map(([tag, style]) => ({ tag, ...style }));
+    settings.set('tagStyles', [...displayStyles, { tag: 'DISPLAY_HIDDEN', excludeFromNoteMark: true }]);
+    const displayRoot = '表示フィルター';
+    const displaySelected = `${displayRoot}/選択`;
+    const displayOther = `${displayRoot}/非選択`;
+    const displayExcluded = '表示対象外';
+    const displayUntagged = '表示タグなし';
+    const displayNew = `${displayRoot}/新規`;
+    const displayFixtures = [
+      [displayRoot, '# 表示フィルター\n'],
+      [displaySelected, '# 選択\n@DISPLAY_A @DISPLAY_B\n## 見出し\n本文\n'],
+      [displayOther, '# 非選択\n@DISPLAY_B\n'],
+      [displayExcluded, '# 表示対象外\n@DISPLAY_HIDDEN/子\n'],
+      [displayUntagged, '# 表示タグなし\n'],
+    ];
+    for (const [id, text] of displayFixtures) {
+      await fs.mkdir(path.join(temp, '.fnote', id), { recursive: true });
+      await fs.writeFile(path.join(temp, '.fnote', id, 'index.md'), text);
+    }
+    await fs.writeFile(path.join(temp, '.fnote', displaySelected, 'attachment.txt'), '添付');
+    await run('refresh');
+    await run('addFavorite', { id: displayRoot });
+    await run('addFavorite', { id: displayExcluded });
+    const displayOriginalNotes = noteRows;
+    const displayOriginalFavorites = favoriteSnapshot;
+    const displayOriginalIds = await readFavoriteIds();
+    const displayOriginalTags = tagRows;
+    const displayState = () => displayMessages.findLast(message => message.type === 'displayTags');
+    assert.ok(displayState().tags.some(item => item.tag === 'DISPLAY_A' && item.checked));
+    assert.ok(!displayState().tags.some(item => item.tag === 'DISPLAY_HIDDEN/子'));
+    await sidebarMessage({ type: 'select', id: displaySelected });
+    await favoriteMessage({ type: 'select', id: favoriteKey(displayRoot) });
+    await displayMessage({ type: 'displayAllTags', value: false });
+    assert.equal(displayView.description, '●', 'タグを非表示にするとDisplayタイトル横に丸印を付ける');
+    assert.deepEqual(noteRows, [], 'すべて解除するとListを空にする');
+    assert.deepEqual(favoriteSnapshot, [], 'すべて解除するとFavoriteも空にする');
+    assert.deepEqual(sidebar.selection, []);
+    assert.equal(views.get('fnote.favorite').webviewProvider.selectedFavoriteId, undefined);
+    assert.deepEqual(await readFavoriteIds(), displayOriginalIds, 'フィルターでお気に入り登録を削除しない');
+    assert.ok(displayState().tags.every(item => !item.checked));
+    assert.equal(displayState().showUntagged, false);
+    const beforeInvalidFilter = rootStatusWrites;
+    await displayMessage({ type: 'displayTag', tag: 'DISPLAY_HIDDEN/子', value: true });
+    await displayMessage({ type: 'displayTag', tag: 'DISPLAY_A', value: 'true' });
+    assert.equal(rootStatusWrites, beforeInvalidFilter, '対象外タグと不正なメッセージを保存しない');
+    await displayMessage({ type: 'displayTag', tag: 'DISPLAY_A', value: true });
+    assert.deepEqual(noteRows.filter(row => !row.noteId && !row.attachment).map(row => row.id), [displayRoot, displaySelected]);
+    assert.deepEqual(favoriteSnapshot.filter(row => !row.noteId).map(row => row.sourceId), [displayRoot, displaySelected]);
+    assert.ok(noteRows.some(row => row.noteId === displaySelected), '一致するノートの見出しを残す');
+    assert.ok(noteRows.some(row => row.id === `${displaySelected}/attachment.txt`), '一致するノートの添付を残す');
+    assert.deepEqual(tagRows, displayOriginalTags, 'Tagsの一覧と件数に影響しない');
+    await run('refresh');
+    assert.ok(!noteRows.some(row => row.id === displayOther), '再スキャン後も絞り込みを維持する');
+    await run('open', displayOther);
+    assert.deepEqual(sidebar.selection, [], '非表示ノートを開いてもListでは選択しない');
+    await displayMessage({ type: 'displayTag', tag: 'DISPLAY_B', value: true });
+    assert.ok(noteRows.some(row => row.id === displayOther), '選択タグのORで表示する');
+    await displayMessage({ type: 'displayTag', tag: 'DISPLAY_B', value: false });
+    await displayMessage({ type: 'displayUntagged', value: true });
+    assert.ok(noteRows.some(row => row.id === displayUntagged));
+    assert.ok(noteRows.some(row => row.id === displayExcluded), '対象外のタグだけを持つノートもタグなしで切り替える');
+    await displayMessage({ type: 'displayUntagged', value: false });
+    await fs.mkdir(path.join(temp, '.fnote', displayNew));
+    await fs.writeFile(path.join(temp, '.fnote', displayNew, 'index.md'), '# 新規\n@DISPLAY_NEW\n');
+    await run('refresh');
+    assert.ok(displayState().tags.some(item => item.tag === 'DISPLAY_NEW' && !item.checked), '絞り込み中に追加されたタグは未選択にする');
+    assert.ok(!noteRows.some(row => row.id === displayNew));
+    await fs.writeFile(path.join(temp, '.fnote', displaySelected, 'index.md'), '# 選択\n@DISPLAY_NEW\n');
+    await run('refresh');
+    assert.ok(!displayState().tags.some(item => item.tag === 'DISPLAY_A'));
+    await fs.writeFile(path.join(temp, '.fnote', displaySelected, 'index.md'), displayFixtures[1][1]);
+    await run('refresh');
+    assert.ok(displayState().tags.some(item => item.tag === 'DISPLAY_A' && item.checked), '一時的に消えたタグが戻ると保存した選択を復元する');
+    failDisplayWrite = true;
+    await displayMessage({ type: 'displayTag', tag: 'DISPLAY_A', value: false });
+    assert.match(errors.pop(), /Display settings write failed/);
+    assert.ok(displayState().tags.some(item => item.tag === 'DISPLAY_A' && item.checked), '保存失敗時はチェックを復元する');
+    assert.ok(noteRows.some(row => row.id === displaySelected));
+    await Promise.all([
+      displayMessage({ type: 'displayTag', tag: 'DISPLAY_A', value: false }),
+      displayMessage({ type: 'displayTag', tag: 'DISPLAY_B', value: true }),
+    ]);
+    assert.deepEqual((await readRootStatus()).displayTags, ['DISPLAY_B'], '連続操作でも選択を失わない');
+    await displayMessage({ type: 'displayAllTags', value: true });
+    assert.equal(displayView.description, undefined, '全表示に戻すと丸印を消す');
+    assert.ok(displayState().tags.every(item => item.checked));
+    assert.equal(displayState().showUntagged, true);
+    assert.equal((await readRootStatus()).displayTags, undefined, '全選択では将来の新規タグも表示する');
+    settings.set('tagStyles', [...displayStyles, { tag: 'DISPLAY_HIDDEN', excludeFromNoteMark: false }]);
+    await run('refresh');
+    assert.ok(displayState().tags.some(item => item.tag === 'DISPLAY_HIDDEN/子' && item.checked), '除外設定の変更で候補を更新する');
+    settings.set('tagStyles', [...displayStyles, { tag: 'DISPLAY_HIDDEN', excludeFromNoteMark: true }]);
+    await run('refresh');
+    assert.ok(!displayState().tags.some(item => item.tag === 'DISPLAY_HIDDEN/子'));
+    await fs.rm(path.join(temp, '.fnote', displayNew), { recursive: true });
+    await run('refresh');
+    assert.deepEqual(noteRows, displayOriginalNotes, '全選択でノートと階層を復元する');
+    assert.deepEqual(favoriteSnapshot, displayOriginalFavorites, '全選択でお気に入りと順序を復元する');
+    await run('removeFavorite', { id: displayRoot });
+    await run('removeFavorite', { id: displayExcluded });
+    for (const id of [displayRoot, displayExcluded, displayUntagged]) await fs.rm(path.join(temp, '.fnote', id), { recursive: true });
+    if (displayStylesBefore === undefined) settings.delete('tagStyles'); else settings.set('tagStyles', displayStylesBefore);
+    await run('refresh');
     // v0.1.12 in another window keeps only note IDs in the shared .status.
     // Its watcher runs immediately after a favorite is added in the new host.
     const legacyStatus = await readRootStatus();
@@ -2021,12 +2139,15 @@ test("拡張機能: 保存・再読込・子ノート移動・循環防止・検
       favoriteMessage({ type: 'expansionState', allCollapsed: true, hasBranches: true, collapsed: savedFavoriteExpansion }),
       run('toggleShowArchived'),
       displayMessage({ type: 'showHeadings', value: false }),
+      displayMessage({ type: 'displayAllTags', value: false }),
     ]);
     const statusBeforeRestart = await readRootStatus();
     assert.deepEqual(statusBeforeRestart.collapsedNotes, savedNoteExpansion.slice().sort());
     assert.deepEqual(statusBeforeRestart.collapsedFavorite, savedFavoriteExpansion);
     assert.equal(statusBeforeRestart.showArchived, false);
     assert.equal(statusBeforeRestart.showHeadings, false);
+    assert.deepEqual(statusBeforeRestart.displayTags, []);
+    assert.equal(statusBeforeRestart.showUntagged, false);
     // Ignore malformed entries when reading disk state on the next launch.
     await fs.writeFile(rootStatusPath, JSON.stringify({ ...statusBeforeRestart,
       collapsedNotes: [...savedNoteExpansion, 123], collapsedFavorite: [...savedFavoriteExpansion, false] }));
@@ -2038,10 +2159,18 @@ test("拡張機能: 保存・再読込・子ノート移動・循環防止・検
     ];
     await activate(context);
     assert.equal(contexts.get('fnote.showArchived'), false, '保存したアーカイブ表示設定を再起動後も復元する');
+    assert.equal(displayView.description, '●', '再起動後も保存したフィルター状態から丸印を復元する');
     assert.match(displayHtml, /id="show-archived" type="checkbox">/);
     assert.match(displayHtml, /id="show-headings" type="checkbox">/);
     await displayMessage({ type: 'ready' });
-    assert.deepEqual(displayMessages.slice(-2), [{ type: 'showArchived', value: false }, { type: 'showHeadings', value: false }]);
+    assert.deepEqual(displayMessages.filter(message => message.type !== 'displayTags').slice(-2), [{ type: 'showArchived', value: false }, { type: 'showHeadings', value: false }]);
+    const restoredDisplayTags = displayMessages.at(-1);
+    assert.equal(restoredDisplayTags.type, 'displayTags');
+    assert.ok(restoredDisplayTags.tags.every(item => !item.checked));
+    assert.equal(restoredDisplayTags.showUntagged, false);
+    assert.deepEqual(favoriteSnapshot, [], '再起動後もタグ選択を復元する');
+    await displayMessage({ type: 'displayAllTags', value: true });
+    assert.equal(displayView.description, undefined, 'アーカイブと見出しが非表示でもタグが全選択なら丸印を消す');
     assert.equal(favoriteRows().length, 1, '再起動後も見出しのお気に入りを非表示にする');
     let hiddenRestartPayload, hiddenRestartMessage;
     views.get('fnote.notes').webviewProvider.resolveWebviewView({ webview: {

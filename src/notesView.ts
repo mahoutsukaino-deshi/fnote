@@ -24,6 +24,7 @@ export class NotesView implements vscode.WebviewViewProvider, vscode.Disposable 
   private collapsed: string[];
   private showArchived = true;
   private showHeadings = true;
+  private tagFilter?: (notes: Note[]) => Note[];
   constructor(
     public readonly data: vscode.TreeDataProvider<Note>,
     private readonly extensionUri: vscode.Uri,
@@ -76,8 +77,13 @@ export class NotesView implements vscode.WebviewViewProvider, vscode.Disposable 
     this.showHeadings = showHeadings;
     await this.update(this.current);
   }
+  async setTagFilter(filter: (notes: Note[]) => Note[]): Promise<void> {
+    this.tagFilter = filter;
+    await this.update(this.current);
+  }
   async reveal(note: Note): Promise<void> {
-    const hidden = !this.tagMode && !this.shortcutIds && !this.showArchived && note.archived;
+    const hidden = !this.tagMode && !this.shortcutIds && ((!this.showArchived && note.archived)
+      || (this.tagFilter && !this.tagFilter(this.current).some(item => item.id === note.id)));
     this.selectedId = hidden ? undefined : note.id;
     await this.updateArchiveContext(hidden ? undefined : note);
     this.activeId = note.id;
@@ -99,6 +105,7 @@ export class NotesView implements vscode.WebviewViewProvider, vscode.Disposable 
   }
   async update(notes: Note[]): Promise<void> {
     this.current = notes;
+    if (this.tagFilter) notes = this.tagFilter(notes);
     if (!this.tagMode && !this.showArchived) {
       const byId = new Map(notes.map(note => [note.id, note]));
       notes = notes.filter(note => !note.archived).map(note => {
@@ -108,10 +115,10 @@ export class NotesView implements vscode.WebviewViewProvider, vscode.Disposable 
         while (parent && byId.get(parent)?.archived) parent = byId.get(parent)!.parent;
         return parent === note.parent ? note : { ...note, parent };
       });
-      const visibleIds = new Set(notes.flatMap(note => [note.id, ...(note.attachments ?? []).map(item => item.id)]));
-      const selectedNoteId = this.outline.find(row => row.id === this.selectedId)?.noteId ?? this.selectedId;
-      if (!this.shortcutIds && selectedNoteId && !visibleIds.has(selectedNoteId)) this.selectedId = undefined;
     }
+    const visibleIds = new Set(notes.flatMap(note => [note.id, ...(note.attachments ?? []).map(item => item.id)]));
+    const selectedNoteId = this.outline.find(row => row.id === this.selectedId)?.noteId ?? this.selectedId;
+    if (!this.shortcutIds && selectedNoteId && !visibleIds.has(selectedNoteId)) this.selectedId = undefined;
     await this.updateArchiveContext(this.current.find(note => note.id === this.selectedId));
     const shortcutIds = this.shortcutIds?.().filter(root => (this.showHeadings || !isHeadingFavorite(root))
       && notes.some(note => note.id === favoriteNoteId(root)));
